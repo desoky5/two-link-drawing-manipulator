@@ -1,0 +1,38 @@
+flowchart TD
+    A["1. Settings<br/>shape, T, N, l1, l2, joint limits"]
+    B["2. Smooth timing<br/>s(t), s_dot(t)"]
+    C["3. Path: line / circle / infinity<br/>X, Y, VX, VY"]
+
+    subgraph LOOP["4. For every point i = 1 ... N"]
+        D["IKPM: θ2, then θ1"]
+        E{"Reachable?<br/>|cos θ2| ≤ 1"}
+        F{"Inside the<br/>joint limits?"}
+        G["Jacobian J(θ)"]
+        H["IKVM: ω = J \ v"]
+    end
+
+    ERR(["Stop: print the point"])
+    I["5. Drift check<br/>integrate ω, DKPM, compare"]
+    J["6. Plots and animation"]
+    K["7. Export θ, ω table<br/>for the ESP32"]
+
+    A -- "l1, l2, limits, T, N" --> B
+    B -- "s, s_dot" --> C
+    C -- "x, y, vx, vy" --> D
+    D -- "cos θ2" --> E
+    E -- yes --> F
+    E -- no --> ERR
+    F -- no --> ERR
+    F -- "yes: θ1, θ2" --> G
+    G -- "J" --> H
+    H -. "next point" .-> D
+    H -- "θ(t), ω(t)" --> I
+    I --> J
+    J --> K
+
+    classDef traj fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+    classDef kin fill:#E1F5EE,stroke:#0F6E56,color:#085041
+    classDef err fill:#FCEBEB,stroke:#A32D2D,color:#791F1F
+    class B,C,I traj
+    class D,E,F,G,H kin
+    class ERR err

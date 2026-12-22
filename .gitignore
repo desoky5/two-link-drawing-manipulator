@@ -1,0 +1,39 @@
+# MATLAB
+*.asv
+*.m~
+*.autosave
+*.mex*
+slprj/
+codegen/
+
+# LabVIEW
+*.aliases
+*.lvlps
+builds/
+
+# Generated output
+*.mat
+trajectory.h
+
+# Arduino / PlatformIO
+.pio/
+build/
+
+# Operating system
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Superseded CAD versions (kept locally, not published)
+CAD/*.step
+CAD/*.stl
+CAD/5mm/solid_parts/v1/
+CAD/5mm/solid_parts/v2/assembly_M5_v2.step
+CAD/5mm/STL/*_M5.stl
+
+# Earlier learning scripts, replaced by matlab/two_link_manipulator.m
+matlab/two_link_manipulator_circle.m
+matlab/two_link_manipulator_line.m
+
+# Course project statements (instructors' documents)
+docs/statements/
