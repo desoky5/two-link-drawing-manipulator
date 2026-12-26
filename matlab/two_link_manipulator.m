@@ -67,10 +67,17 @@ subplot(2,2,4)
 plot(t, drift); grid on
 xlabel('t [s]'); ylabel('mm'); title('Drift')
 
+%% 6b. EXPORT the joint trajectory (for LabVIEW and the ESP32)
+traj = [t' theta' w'];                         % columns: t, theta1, theta2, omega1, omega2
+here = fileparts(mfilename('fullpath'));       % folder this script is saved in
+writematrix(traj, fullfile(here, 'data', ['trajectory_' shape '.csv']));
+fprintf('saved trajectory_%s.csv\n', shape);
+
 %% 7. ANIMATION with the Peter Corke toolbox (run startup_rvc first)
 L(1) = Link('revolute', 'd', 0, 'a', l1, 'alpha', 0);
 L(2) = Link('revolute', 'd', 0, 'a', l2, 'alpha', 0);
 robot = SerialLink(L, 'name', 'RR');
+
 step = max(1, round(N/100));    % show about 100 frames
 q = theta(:, 1:step:end)';      % one row per frame, one column per joint
 
