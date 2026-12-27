@@ -1,0 +1,463 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,array,float,caption,subcaption,xcolor,siunitx,enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\usepackage{qrcode}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small MTE415 \& MTE423 -- Two-link drawing arm}\rhead{\small Omar Desoky -- 120230086}\cfoot{\thepage}
+\setlength{\headheight}{14pt}
+\graphicspath{{figs/}}
+\captionsetup{font=small,labelfont=bf}
+\setlist{nosep}
+\sisetup{per-mode=symbol}
+
+% ---------- items still to be added after the hardware tests ----------
+\newcommand{\tbd}[1]{\textcolor{red}{[#1]}}
+\newcommand{\placeholder}[3]{% file, width, what to add
+  \IfFileExists{figs/#1}{\includegraphics[width=#2]{#1}}%
+  {\fbox{\parbox[c][3.6cm][c]{\dimexpr#2-2\fboxsep-0.8pt\relax}{\centering\small\textcolor{red}{TO ADD: #3}\\[2pt]\texttt{figs/\detokenize{#1}}}}}}
+
+\begin{document}
+% ======================= TITLE PAGE =======================
+\begin{titlepage}
+\centering
+\includegraphics[width=0.42\textwidth]{ejust_logo.jpg}\\[0.6cm]
+{\large Egypt-Japan University of Science and Technology (E-JUST)}\\[2pt]
+School of Innovative Design Engineering\\
+Department of Mechatronics and Robotics Engineering\\[2.2cm]
+{\LARGE\bfseries Two-Link Planar Drawing Arm}\\[8pt]
+{\Large Kinematics, Modelling and State-Feedback Control}\\[1.2cm]
+{\large Combined course project}\\[4pt]
+MTE415 -- Robotics Lab \quad\textbullet\quad MTE423 -- Automatic Control II\\
+Fall 2026--2027\\[2.2cm]
+\begin{tabular}{rl}
+\textbf{Student:} & Omar Desoky (120230086)\\
+\textbf{Instructor:} & Prof.\ Ayman Nada\\
+\textbf{TA, MTE415:} & Eng.\ Hamza Saleh\\
+\textbf{TA, MTE423:} & Eng.\ Panceh Yehia\\
+\end{tabular}\\[1.5cm]
+\begin{tabular}{@{}m{2.2cm}l@{}}
+\qrcode[height=2cm]{https://github.com/desoky5/two-link-drawing-manipulator} & \begin{tabular}{@{}l@{}}\textbf{Code repository}\\\url{https://github.com/desoky5/two-link-drawing-manipulator}\end{tabular}
+\end{tabular}
+\vfill
+{\large 28 December 2026}
+\end{titlepage}
+
+\begin{abstract}
+\noindent A two-link planar arm ($\ell_1=10$\,cm, $\ell_2=7.5$\,cm) is designed, simulated and built to draw a straight line, a circle and an infinity shape. Part~I (MTE415) develops the direct and inverse kinematics at position and velocity level, the working area (\SI{431.6}{cm^2}, Green's theorem and closed form), smooth trajectories with cubic time scaling and a MATLAB user interface with animation. Part~II (MTE423) models each joint as a DC gear motor, designs a root-locus PID ($M_p=7.2\%$, $t_s=0.36$\,s) and an observer-based state-feedback servo with integral action ($M_p=1.5\%$, $t_s=0.32$\,s), and studies saturation, Coulomb friction, integrator windup and trajectory tracking in LabVIEW. With anti-windup, a reference state and feedforward, the state-feedback controller tracks the circle with a maximum joint error of 0.0043\,rad and an RMS error 24\% lower than the PID. The same controller runs on an ESP32 driving the 3D-printed prototype.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ======================= INTRODUCTION =======================
+\section{Introduction}
+The project builds one prototype that serves both courses: a horizontal two-link (RR) arm carrying a pen, driven by two GA25-370 DC gear motors with quadrature Hall encoders, an L298N dual H-bridge and an ESP32. MTE415 asks for the kinematic simulation and velocity-level trajectory generation (Part~I); MTE423 asks for the dynamic model of the actuator and the design, simulation and implementation of a classical and a state-space controller (Part~II).
+
+Following the instructor's guidance for merged projects, the PI joint-velocity loop of the MTE415 statement is replaced by the MTE423 state-feedback servo. The velocity references $\dot\theta(t)$ produced by the inverse velocity model are still used: they enter the controller as reference speeds and as a feedforward term (Section~\ref{sec:tracking}).
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.62\textwidth]{workspace.pdf}
+\caption{Working area of the arm with the three drawing paths and the arm at the start of the circle.}
+\label{fig:ws}
+\end{figure}
+
+% ============================================================
+\part{MTE415 -- Robotics Lab}
+% ============================================================
+\section{Robot function and flowchart (A1)}
+The simulation is written in MATLAB as a main script that calls small functions, so each kinematic model can be tested on its own (Table~\ref{tab:files}, Figure~\ref{fig:flow}).
+
+\begin{table}[H]\centering\small
+\caption{Program structure (folder \texttt{matlab/}).}\label{tab:files}
+\begin{tabular}{>{\ttfamily}l p{9.6cm}}\toprule
+\textrm{File} & Role, inputs $\rightarrow$ outputs\\\midrule
+two\_link\_manipulator.m & Main script: settings, path, IKPM/IKVM loop, drift check, plots, CSV export, animation\\
+make\_path.m & Path with time scaling: (shape, $P$, $T$, $\Delta t$) $\rightarrow$ $t, X, Y, \dot X, \dot Y$\\
+ikpm.m & Inverse position model: $(x,y)$ $\rightarrow$ $\theta$, flag, message (both elbows, limits)\\
+dkpm.m & Direct position model: $\theta$ $\rightarrow$ $(x,y)$, vectorised\\
+jacobian\_rr.m & Jacobian $J(\theta)$ (geometric construction)\\
+working\_area.m & Boundary of the working area and its area\\
+drawing\_arm\_gui.m & User interface: pick points, choose shape, animate\\
+data/trajectory\_*.csv & Exported $t,\theta_1,\theta_2,\dot\theta_1,\dot\theta_2$ (input of LabVIEW and ESP32)\\\bottomrule
+\end{tabular}\end{table}
+
+\paragraph{Steps to run the code.}
+\begin{enumerate}
+\item Open MATLAB (R2025a or newer for the light figure theme) and run \texttt{startup\_rvc} once to load the Peter Corke Robotics Toolbox (needed only for the animation).
+\item \texttt{cd} to the \texttt{matlab} folder of the repository.
+\item Set \texttt{shape = 'line' | 'circle' | 'infinity'} and the drawing time \texttt{T} in Section~1 of \texttt{two\_link\_manipulator.m}, then press Run (F5).
+\item For the interface, run \texttt{drawing\_arm\_gui}, choose a shape, press \emph{Pick points}, click two points inside the shaded area and press \emph{Run}.
+\end{enumerate}
+
+\begin{figure}[H]\centering
+\includegraphics[height=0.62\textheight]{flowchart.png}
+\caption{Flowchart of the main program and the data passed to the subroutines.}\label{fig:flow}
+\end{figure}
+
+\section{Direct kinematics (A2)}
+With $\theta_1$ measured from the $x$ axis and $\theta_2$ relative to link~1,
+\begin{equation}
+x=\ell_1\cos\theta_1+\ell_2\cos(\theta_1+\theta_2),\qquad
+y=\ell_1\sin\theta_1+\ell_2\sin(\theta_1+\theta_2).
+\end{equation}
+The equivalent Denavit--Hartenberg table has $a_1=\ell_1$, $a_2=\ell_2$, $d_i=\alpha_i=0$ and is used to build the \texttt{SerialLink} model for the animation; both give the same pen position, which is the first test of the code.
+
+\section{Inverse kinematics (A3)}
+The cosine rule in the triangle base--elbow--pen gives
+\begin{equation}
+\cos\theta_2=\frac{x^2+y^2-\ell_1^2-\ell_2^2}{2\ell_1\ell_2},\qquad
+\theta_2=\operatorname{atan2}\!\left(\pm\sqrt{1-\cos^2\theta_2},\;\cos\theta_2\right),
+\end{equation}
+\begin{equation}
+\theta_1=\operatorname{atan2}(y,x)-\operatorname{atan2}\!\left(\ell_2\sin\theta_2,\;\ell_1+\ell_2\cos\theta_2\right).
+\end{equation}
+The sign gives the two solutions (elbow with $\theta_2>0$ or $\theta_2<0$). \texttt{ikpm.m} applies three checks in order:
+\begin{enumerate}
+\item $|\cos\theta_2|>1$: the point is outside the reach annulus, \emph{cannot be reached};
+\item for each elbow solution, $\theta_1$ is wrapped to $(-180^\circ,180^\circ]$ and tested against the joint ranges $0^\circ\le\theta_1\le180^\circ$, $15^\circ\le\theta_2\le150^\circ$;
+\item the first solution inside the ranges is returned; if neither is, the point is reported as \emph{outside the joint ranges}.
+\end{enumerate}
+With the chosen ranges only the $\theta_2>0$ elbow is ever valid, so the selected solution is unique and the arm never switches configuration while drawing. Example: the circle starts at $(3,12)$\,cm, giving $\theta=(38.6^\circ,\,91.2^\circ)$; feeding these angles back into the DKPM returns $(3.000,12.000)$.
+
+\section{Velocity kinematics and singularities (A4)}
+Differentiating the DKPM gives $\dot{\mathbf p}=J(\theta)\,\dot\theta$ with
+\begin{equation}
+J=\begin{bmatrix}-\ell_1 s_1-\ell_2 s_{12} & -\ell_2 s_{12}\\ \ell_1 c_1+\ell_2 c_{12} & \ell_2 c_{12}\end{bmatrix}
+=\begin{bmatrix}-y & -(y-y_e)\\ x & x-x_e\end{bmatrix},
+\end{equation}
+where $(x_e,y_e)$ is the elbow. Each column is the vector from the joint to the pen turned by $90^\circ$, the velocity the pen gets when only that joint turns at 1\,rad/s. The inverse velocity model is $\dot\theta=J^{-1}\dot{\mathbf p}$ (solved with \verb|J\v| in MATLAB).
+
+\paragraph{Singularities.} $\det J=\ell_1\ell_2\sin\theta_2$ vanishes for $\theta_2=0$ (arm stretched) or $180^\circ$ (folded), where the pen loses one direction of motion and $J^{-1}$ demands unbounded joint speeds. The range $15^\circ\le\theta_2\le150^\circ$ keeps $|\det J|\ge\ell_1\ell_2\sin15^\circ=\SI{19.4}{cm^2}$; along the three paths the smallest value is \SI{64.9}{cm^2} (circle), far from singular.
+
+\section{Working area (A5)}
+The boundary is traced by walking the four edges of the joint-range rectangle through the DKPM: $\theta_2=15^\circ$ (outer arc), $\theta_1=180^\circ$, $\theta_2=150^\circ$ (inner arc) and $\theta_1=0^\circ$. Its area follows from Green's theorem on the closed polygon,
+\begin{equation}
+A=\tfrac12\oint(x\,dy-y\,dx)\approx\tfrac12\sum_k\left(x_k y_{k+1}-x_{k+1}y_k\right)=\SI{431.6}{cm^2}.
+\end{equation}
+The closed form uses the fact that the reach $r^2=\ell_1^2+\ell_2^2+2\ell_1\ell_2\cos\theta_2$ depends only on $\theta_2$, so the area is an annular sector of angle $\Delta\theta_1$:
+\begin{equation}
+A=\frac{\Delta\theta_1}{2}\left(r_{\max}^2-r_{\min}^2\right)=\Delta\theta_1\,\ell_1\ell_2\left(\cos\theta_{2,\min}-\cos\theta_{2,\max}\right)=\pi\cdot75\cdot(0.966+0.866)=\SI{431.6}{cm^2},
+\end{equation}
+identical to the numerical result (Figure~\ref{fig:ws}). The left lobe reaches \SI{7.5}{cm} behind the base axis, which was respected when placing the base on the board.
+
+\section{Trajectory generation (A6)}
+\subsection{Time scaling}
+Every path is written as $\mathbf p(t)=\mathbf p(s(t))$ with the cubic time scaling
+\begin{equation}
+s(u)=3u^2-2u^3,\quad u=t/T,\qquad \dot s=\frac{6u-6u^2}{T},
+\end{equation}
+so $s$ goes from 0 to 1 with zero speed at both ends: the motors start and stop smoothly. Line: $\mathbf p=\mathbf p_s+s(\mathbf p_e-\mathbf p_s)$; circle and infinity: $\phi=2\pi s$ in the equations of the statement. Velocities follow from the chain rule, e.g.\ $\dot x=-R\sin\phi\,\dot\phi$ for the circle. All paths use $T=8$\,s and $\Delta t=10$\,ms (801 points), the control period of the ESP32.
+
+\subsection{Results}
+For each point the IKPM gives $\theta$ (and checks reachability), and the IKVM gives $\dot\theta$. The joint speeds are then integrated with Euler's method, as the motors would do, and passed through the DKPM to measure the drift from the desired path.
+
+\begin{table}[H]\centering\small
+\caption{Trajectory results ($T=8$\,s, $\Delta t=10$\,ms).}\label{tab:traj}
+\begin{tabular}{lcccc}\toprule
+Path & Start pose $(\theta_1,\theta_2)$ & Peak $|\dot\theta_1|,|\dot\theta_2|$ [rad/s] & $\min\det J$ [cm$^2$] & Max drift [mm]\\\midrule
+Line $(-7,10)\to(7,13)$ & $(87.1^\circ,92.8^\circ)$ & 0.23, 0.20 & 68.4 & 0.13\\
+Circle $C(0,12)$, $R=3$ & $(38.6^\circ,91.2^\circ)$ & 0.37, 0.57 & 64.9 & 0.18\\
+Infinity $C(0,12)$, $a=6$ & $(29.9^\circ,80.9^\circ)$ & 0.64, 1.19 & 68.8 & 0.35\\\bottomrule
+\end{tabular}\end{table}
+
+All points lie inside the working area and inside the joint ranges (Figures~\ref{fig:tline}--\ref{fig:tinf}). The highest joint speed (1.19\,rad/s, infinity) is about 11\% of the shoulder motor's no-load speed with the L298N (about 11\,rad/s), so the motors are never speed-limited.
+
+\paragraph{Drift.} Euler integration is first-order: halving $\Delta t$ halves the drift (infinity: 5.86, 2.85, 1.42, 0.71, 0.35\,mm for $\Delta t$ = 163, 80, 40, 20, 10\,ms). On the robot this drift does not accumulate, because the controller tracks the \emph{angles} from the IKPM and uses $\dot\theta$ only as a feedforward.
+
+\begin{figure}[H]\centering\includegraphics[width=0.85\textwidth]{traj_line.pdf}\caption{Straight line.}\label{fig:tline}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.85\textwidth]{traj_circle.pdf}\caption{Circle.}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.85\textwidth]{traj_infinity.pdf}\caption{Infinity.}\label{fig:tinf}\end{figure}
+
+\section{User interface and animation (A7)}
+\texttt{drawing\_arm\_gui.m} (MATLAB \texttt{uifigure}) shows the link lengths, the joint ranges and the working area (\SI{431.6}{cm^2}) in its left panel, and the shaded working area on the right. The user selects the shape, enters the drawing time, clicks \emph{Pick points} and selects two points: start and end for the line, centre and a point on the circle, or centre and size for the infinity. Points outside the working area are rejected. \emph{Run} computes the trajectory with the same functions as the main script; if a point is unreachable the path is drawn dashed in red with the reason, otherwise the arm is animated in real time with a trail of the pen.
+
+\begin{figure}[H]\centering\placeholder{gui.png}{0.8\textwidth}{screenshot of drawing\_arm\_gui during a run}\caption{User interface.}\end{figure}
+
+\section{Mechanical build (B1)}
+The arm was designed in CadQuery and 3D printed (Figure~\ref{fig:cad}). Motor~1 stands on the base and turns link~1 through a hub; motor~2 is carried at the elbow on link~1; the pen is clamped at the end of link~2. A 608ZZ bearing in the top plate carries the shoulder load so the motor shaft only transmits torque. All joints use M5 screws and nuts (M3 only for the motor faces); the fasteners were collision-checked over the full joint range. The base is bolted with three M5$\times$25 screws to a $500\times400\times12$\,mm plywood board, with the shoulder axis 130\,mm from the back edge so that the whole working area fits on the board.
+
+\begin{figure}[H]\centering\includegraphics[width=0.85\textwidth]{arm_cad.png}\caption{CAD model (left) and printed parts in print orientation (right).}\label{fig:cad}\end{figure}
+
+\begin{table}[H]\centering\small\caption{Measured geometry.}
+\begin{tabular}{lcc}\toprule
+ & Design & Measured\\\midrule
+$\ell_1$ [cm] & 10.0 & \tbd{measure}\\ $\ell_2$ [cm] & 7.5 & \tbd{measure}\\
+$\theta_1$ range & $0^\circ$--$180^\circ$ (software) & $-5^\circ$--$185^\circ$ (stop screws)\\ $\theta_2$ range & $15^\circ$--$150^\circ$ (software) & $10^\circ$--$152.5^\circ$ (stop posts)\\\bottomrule
+\end{tabular}\end{table}
+\begin{figure}[H]\centering\placeholder{photo_arm.jpg}{0.45\textwidth}{photo of the arm on the board}\hfill\placeholder{drawings.jpg}{0.45\textwidth}{photo of the line, circle and infinity drawn by the arm, next to a ruler}\caption{Prototype (top view) and drawings made by the arm.}\end{figure}
+
+\section{Motors, encoders, driver and calibration (B2)}
+\begin{itemize}
+\item \textbf{Motors:} GA25-370, 12\,V, brushed DC with metal gearbox (shoulder: 130\,rpm version, rated torque 4.4\,kg$\cdot$cm; elbow: same motor with a different gearbox, about 1:35 from the calibration below). The statement's N20 motors are an example only; the GA25-370 was chosen for its higher torque and metal gearbox.
+\item \textbf{Encoders:} two-channel Hall quadrature on the motor shaft, powered from 3.3\,V and read by the ESP32 pulse-counter (PCNT) hardware in $\times4$ mode.
+\item \textbf{Driver:} L298N dual H-bridge, ENA/ENB for PWM, IN1--IN4 for direction. Its bipolar output stage drops about 2\,V, so the motor sees about 10\,V at full duty. The PWM (20\,kHz) is applied to the IN pins with EN held high (drive/brake mode, see Part~II, B2).
+\item \textbf{Controller:} ESP32 DevKit (HW-394, 30 pins, ESP-WROOM-32, 4\,MB flash), Arduino IDE.
+\end{itemize}
+\paragraph{Calibration with the mechanical stops.} Each joint has two stops whose angles are known from the CAD model (shoulder: stop screws at $-5^\circ$ and $185^\circ$; elbow: stop posts at $10^\circ$ and $152.5^\circ$). The encoder was zeroed with the link on one stop and read with the link moved by hand to the other:
+\begin{center}\small\begin{tabular}{lcccc}\toprule
+Joint & Counts between stops & Counts/rad & $N_c$ [counts/rev] & $K_s$\\\midrule
+Shoulder & $-1032$ over $190^\circ$ & $-311.1$ & 1955 ($\approx 44\times4\times11$, gear $\approx$1:45) & $0.184^\circ$\\
+Elbow & $-614$ over $142.5^\circ$ & $-246.9$ & 1551 ($\approx 35\times4\times11$, gear $\approx$1:35) & $0.232^\circ$\\\bottomrule
+\end{tabular}\end{center}
+The negative sign means that the count decreases when $\theta$ increases (counter-clockwise seen from above); the firmware uses $\theta=\theta_{\text{stop}}+\text{count}/(\text{counts/rad})$. Returning the shoulder to the first stop gave 6 counts ($\approx1^\circ$): this is the gearbox backlash, which the motor-side encoder cannot see. At start-up the firmware \emph{homes} each joint by driving it slowly onto its clockwise stop until the count stops changing, then sets $\theta_1=-5^\circ$, $\theta_2=10^\circ$. The joint speed is estimated by the observer (Part~II); the plain difference $\Delta\theta/\Delta t$ gives steps of $K_s/0.01$\,s, which is why it is not used directly.
+
+\section{Joint control and step responses (B3)}
+The joint controller is the observer-based state-feedback servo of Part~II, running at 10\,ms on the ESP32 (Part~II, B3). Measured step responses ($+30^\circ$ on each joint; overshoot, settling time, steady-state error): \tbd{run \texttt{s 1} and \texttt{s 2}, table and figure}.
+
+\section{Trajectory tracking: simulation and experiment (B4)}\label{sec:415track}
+The three paths are stored on the ESP32 as tables of $\theta_1,\theta_2,\dot\theta_1,\dot\theta_2$ (801 points, 10\,ms apart, $T=8$\,s), generated by the same code as Section~6 and identical to the MATLAB export. Before drawing, the arm moves to a point $3^\circ$ before the start of each joint and then approaches the start in the drawing direction, so that the gear backlash is already taken up; the pen is placed on the paper only then. The measured pen path is computed from the encoder angles with the DKPM. The simulation uses the identified joint models with static and Coulomb friction, saturation and encoder quantisation.
+
+\begin{table}[H]\centering\small\caption{Tracking errors of the pen [mm].}
+\begin{tabular}{lcccc}\toprule
+Path & Simulation max & Simulation RMS & Experiment max & Experiment RMS\\\midrule
+Line (1 run) & 2.04 & 0.64 & 2.83 & 1.18\\ Circle (3 runs) & 2.04 & 0.59 & 2.98--3.46 & 1.03\\ Infinity (4 runs) & 2.35 & 0.61 & 2.71--3.85 & 1.10\\\bottomrule
+\end{tabular}\\[2pt]{\footnotesize Experiment: range of the maximum over the runs and mean RMS. Joint errors: RMS $0.31$--$0.36^\circ$ (shoulder), $0.60$--$0.65^\circ$ (elbow); maximum $1.2^\circ$ and $2.5^\circ$.}\end{table}
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{exp_paths.pdf}\caption{Desired and measured pen paths (state feedback with feedforward).}\label{fig:paths}\end{figure}
+The experimental error is about 1.5 times the simulated one and is dominated by \emph{stick-slip}: at the low joint speeds of the paths ($<0.6$\,rad/s) each joint alternately sticks and jumps by one to a few encoder counts, which gives the small ripples on the drawings. A first version of the firmware drew a visible zig-zag (pen error 6.75\,mm); the cause and the fix are explained in Part~II, B4 (Figure~\ref{fig:stickslip}). The pen on paper also shows up to 1--3\,mm from the gear backlash and the flexibility of the printed links, which the motor encoders do not measure.
+
+% ============================================================
+\part{MTE423 -- Automatic Control II}
+% ============================================================
+\section{System description and parameters (A1)}
+Each joint is a DC motor with gearbox driving one link; the input is the motor voltage $u$ and the output is the joint angle $\theta$ measured by the encoder. All parameters are referred to the output shaft, so the gear ratio is included in $K_t$, $K_b$, $J$ and $b$. The design in Sections A2--A6 uses the estimated values of Table~\ref{tab:par}. On the hardware the motors were identified directly as a duty-to-speed model (Section~\ref{sec:b2}), and the controller was redesigned on that model (Section~B3).
+
+\begin{table}[H]\centering\small\caption{Joint parameters (output shaft).}\label{tab:par}
+\begin{tabular}{llc}\toprule
+Symbol & Meaning & Design value\\\midrule
+$R$ & armature resistance & \SI{10}{\ohm}\\
+$L$ & armature inductance & \SI{1}{mH}\\
+$K_t=K_b$ & torque / back-emf constant & \SI{3.27}{N.m/A} (12\,V at 35\,rpm)\\
+$J$ & inertia (motor + link) & \SI{0.05}{kg.m^2}\\
+$b$ & viscous friction & \SI{0.05}{N.m.s/rad}\\
+$T_c$ & Coulomb friction & \SI{0.1}{N.m}\\
+$u_{\max}$ & driver limit & \SI{12}{V}\\\bottomrule
+\end{tabular}\end{table}
+
+\section{Mathematical model (A2)}
+\paragraph{Equations of motion.} Kirchhoff's voltage law for the armature and d'Alembert's principle for the shaft (the inertia torque $-J\dot\omega$ is added to the applied torques so that their sum is zero) give
+\begin{align}
+u&=R\,i+L\frac{di}{dt}+K_b\,\omega,\\
+J\dot\omega&=K_t\,i-b\,\omega-T_c\operatorname{sign}(\omega),\qquad \dot\theta=\omega .
+\end{align}
+The model is linear except for the Coulomb friction and the voltage saturation $|u|\le u_{\max}$; the linear model is obtained by dropping both (operating point: moving shaft, $|u|<u_{\max}$).
+
+\paragraph{State space.} With $\mathbf x=[\theta\;\omega\;i]^T$, $y=\theta$:
+\begin{equation}
+\dot{\mathbf x}=\begin{bmatrix}0&1&0\\0&-b/J&K_t/J\\0&-K_b/L&-R/L\end{bmatrix}\mathbf x+\begin{bmatrix}0\\0\\1/L\end{bmatrix}u
+=\begin{bmatrix}0&1&0\\0&-1&65.4\\0&-3270&-10000\end{bmatrix}\mathbf x+\begin{bmatrix}0\\0\\1000\end{bmatrix}u,\quad y=[1\;0\;0]\,\mathbf x .
+\end{equation}
+\paragraph{Transfer function and poles.}
+\begin{equation}
+G(s)=\frac{\Theta(s)}{U(s)}=\frac{K_t}{s\left[(Js+b)(Ls+R)+K_tK_b\right]}=\frac{65400}{s^3+10001s^2+223858s}.
+\end{equation}
+The open-loop poles are $0$, $-22.4$ and $-9978.6$\,s$^{-1}$. The pole at the origin (integrator from speed to angle) makes the open loop \emph{marginally stable}: a constant voltage gives a constant speed (0.29\,rad/s per volt) and an angle that grows without bound. The pole at $-22.4$ is the mechanical mode ($\tau=45$\,ms); the pole at $-9978.6$ is the coil ($\tau=0.1$\,ms), about 450 times faster and negligible for the dominant dynamics.
+
+\section{LabVIEW model and open-loop simulation (A3)}
+\texttt{joint\_model.vi} builds the model symbolically with \textit{CD Construct State-Space Model} (variables $R,L,J,b,K_t,K_b$), displays the equation, the poles and $G(s)$ and checks controllability and observability. \texttt{joint\_open\_loop\_sim.vi} integrates the linear model and a nonlinear copy built from integrators, gains and summations (no MathScript) in a Control \& Simulation Loop. The coil pole makes the system stiff ($h|\lambda|<2.8$ for RK4), so a fixed step of \SI{10}{\micro s} is used.
+
+\begin{figure}[H]\centering\includegraphics[width=0.95\textwidth]{openloop.pdf}
+\caption{Open-loop response, linear (solid) vs nonlinear (dashed: saturation $\pm12$\,V, $T_c=0.1$\,N$\cdot$m).}\label{fig:ol}\end{figure}
+\begin{table}[H]\centering\small\caption{Angle after 1\,s of a constant voltage.}
+\begin{tabular}{lccl}\toprule
+$u$ [V] & Linear [rad] & Nonlinear [rad] & Effect\\\midrule
+0.3 (small) & 0.084 & $\approx0$ & dead zone: torque below Coulomb friction\\
+1 & 0.28 & 0.19 & friction slows the motor\\
+20 (large) & 5.6 & 3.27 & saturation at 12\,V\\\bottomrule
+\end{tabular}\end{table}
+The linear model is reliable only between the dead zone (about 0.3\,V) and the saturation limit; both nonlinearities are therefore kept in all closed-loop simulations.
+
+\section{Classical controller design (A4)}
+\paragraph{Specifications.} $M_p\le10\%$ ($\zeta\ge0.59$), $t_s\le0.5$\,s (2\% criterion, $\sigma\ge8$), zero steady-state error to a step.
+
+\paragraph{Proportional control and root locus.} With $C=K$ the two slow poles meet at the breakaway point $-11.2$ ($K=19.2$). The sum of the closed-loop poles is fixed at $-10001$ and the coil pole hardly moves, so the complex pair keeps a real part near $-11.2$: no gain can settle faster than about $4/11.2=0.36$\,s, and higher gain only adds overshoot (Table~\ref{tab:cl}).
+
+\paragraph{Routh--Hurwitz and Ziegler--Nichols.} For $s^3+10001s^2+223858s+65400K$, the $s^1$ row vanishes at $K_{cr}=10001\cdot223858/65400=34\,232$, with $\omega_{cr}=\sqrt{223858}=473$\,rad/s and $P_{cr}=0.0133$\,s. Ziegler--Nichols then gives $K_p=0.6K_{cr}=20\,540$, $T_i=P_{cr}/2=6.65$\,ms, $T_d=P_{cr}/8=1.66$\,ms, and 68.9\% overshoot. The rule is empirical; it fails here because the oscillation at $K_{cr}$ is set by the coil pole (not the dominant dynamics), the gain would need about 20\,kV/rad (far beyond the 12\,V limit), and 473\,rad/s exceeds the 314\,rad/s Nyquist frequency of a 10\,ms controller.
+
+\paragraph{Root-locus PID design.} Dropping the coil, $G\approx6.54/[s(s+22.4)]$. Writing the PID as $K_pT_d(s+z_1)(s+z_2)/s$:
+\begin{itemize}
+\item $z_1=22.4$ cancels the mechanical pole that limited P control;
+\item $z_2=5$ (design choice, about a quarter of $z_1$) pulls the remaining double integrator to the left; the slow closed-loop pole ends next to it and is nearly cancelled by it;
+\item $T_d=1/(z_1+z_2)=0.0365$\,s, $T_i=1/(T_d z_1 z_2)=0.245$\,s; $K_p=200$ chosen by checking 50--300 on the full model.
+\end{itemize}
+Closed-loop poles: $-5.66$, $-22.37$, $-42.46$ (and the coil); $K_i=K_p/T_i=816$, $K_d=K_pT_d=7.3$.
+
+\begin{figure}[H]\centering\includegraphics[width=0.95\textwidth]{rootlocus.pdf}\caption{Root loci: P control (left), designed PID (right, zeros at $-22.4$ and $-5$).}\end{figure}
+\begin{figure}[H]\centering\includegraphics[width=0.95\textwidth]{classical_steps.pdf}\caption{Step responses with P and PID control (linear model).}\end{figure}
+\begin{table}[H]\centering\small\caption{Classical controllers (unit step, linear model, 2\% settling).}\label{tab:cl}
+\begin{tabular}{lccl}\toprule
+Controller & $M_p$ [\%] & $t_s$ [s] & Comment\\\midrule
+P, $K=20$ & 0 & 0.49 & overdamped\\
+P, $K=55$ & 10.1 & 0.31 & at the overshoot limit\\
+P, $K=120$ & 25.5 & 0.30 & too oscillatory\\
+Ziegler--Nichols PID & 68.9 & 0.11 & rejected (gains unrealisable)\\
+\textbf{Root-locus PID} & \textbf{7.2} & \textbf{0.36} & meets the specifications\\\bottomrule
+\end{tabular}\end{table}
+The 7.2\% overshoot despite real poles comes from the PID zero at $-5$, which also appears in the closed loop and speeds up the initial rise.
+
+\section{State-space controller design (A5)}
+\paragraph{Controllability and observability.} $\mathcal C=[B\;AB\;A^2B]$ and $\mathcal O=[C;\,CA;\,CA^2]$ both have rank 3, so every state can be placed by feedback and estimated from $\theta$ alone. (For the augmented system the numerical rank test fails because the entries of $\hat A^3$ reach $10^{12}$; successful pole placement confirms controllability.)
+
+\paragraph{Servo with integral action.} The integral of the error $\xi=\int(r-\theta)\,dt$ is added as a fourth state, so that Coulomb friction, a constant disturbance, is rejected:
+\begin{equation}
+\hat A=\begin{bmatrix}A&0\\-C&0\end{bmatrix},\quad \hat B=\begin{bmatrix}B\\0\end{bmatrix},\qquad u=-K\mathbf x+k_I\,\xi,\quad \hat K=[K\;\;-k_I].
+\end{equation}
+Desired poles: $-10\pm7.5j$ ($\zeta=0.8$, $\sigma=10$), $-50$ (five times faster) and $-9979$ (coil pole left where it is: moving it to $-100$ would require $k_i=-9.83$\,V/A, cancelling most of $R$ and making the loop depend on an exact value of $R$). Ackermann's formula (\textit{CD Pole Placement}) gives
+\begin{equation}
+K=[176.5\;\;7.275\;\;0.048],\qquad k_I=1192.1 .
+\end{equation}
+$k_\theta$ and $k_\omega$ are close to the PID's $K_p=200$ and $K_d=7.3$: state feedback measures (estimates) $\omega$ instead of differentiating the error and adds a current gain.
+
+\paragraph{Observer.} Only $\theta$ is measured, so a full-order observer $\dot{\hat{\mathbf x}}=A\hat{\mathbf x}+Bu+K_e(\theta-C\hat{\mathbf x})$ estimates $\omega$ and $i$. By duality, $K_e^T$ is the pole-placement gain of $(A^T,C^T)$. Observer poles $-100$, $-120$ (10 times the dominant pair, twice the $-50$ pole) and $-9979$:
+\begin{equation}
+K_e=[198\;\;3324\;\;645\,017]^T,\quad \dot{\hat{\mathbf x}}=(A-K_eC)\hat{\mathbf x}+[B\;\;K_e]\begin{bmatrix}u\\\theta\end{bmatrix}.
+\end{equation}
+By the separation principle the closed-loop poles are the union of the controller and observer poles. LabVIEW confirms the closed-loop poles of $\hat A-\hat B\hat K$: $-10\pm7.5j$, $-50$, $-9979$.
+
+\section{Closed-loop simulation and animation (A6)}
+\texttt{joint\_servo\_ss.vi} simulates the servo with the observer in the Control \& Simulation Loop; the controller uses only $\theta$ and $u$.
+
+\paragraph{Step response (linear plant).} $M_p=1.46\%$, $t_p=0.44$\,s, $t_r=0.20$\,s (10--90\%), $t_s=0.32$\,s, steady-state gain 1: both specifications are met with a large margin, and the overshoot is five times lower than with the PID (Figure~\ref{fig:sspid}).
+\begin{figure}[H]\centering\includegraphics[width=0.55\textwidth]{ss_vs_pid.pdf}\caption{State feedback with integral action vs root-locus PID (linear model; grey band: $\pm2\%$).}\label{fig:sspid}\end{figure}
+
+\paragraph{True vs estimated states.} With $\theta(0)=0.2$\,rad and $\hat\theta(0)=0$, the estimates converge within 0.054\,s (Figure~\ref{fig:obs}). During the transient the observer briefly reports $\hat\omega\approx3.5$\,rad/s while the shaft is still; the controller brakes this false speed and actually drives the motor backwards. Estimation error acts as a disturbance on the loop. On the ESP32 the observer is initialised with the measured angle, $\hat\theta(0)=\theta(0)$, which removes this transient.
+\begin{figure}[H]\centering\includegraphics[width=0.9\textwidth]{observer.pdf}\caption{True and estimated states for $\mathbf x(0)\ne\hat{\mathbf x}(0)$.}\label{fig:obs}\end{figure}
+
+\paragraph{Saturation, friction and anti-windup.} With the nonlinear plant ($\pm12$\,V, $T_c=0.1$\,N$\cdot$m) a 1\,rad step demands about 21\,V. While the voltage is clipped, the integrator keeps accumulating error (windup) and the overshoot grows to 23\% (state feedback) and 56\% (PID). Back-calculation anti-windup, $\dot\xi=(r-\theta)+K_a(u_{\text{sat}}-u_{\text{cmd}})$, stops this ($K_a=0.03$ for the state feedback, $K_a=5$ for the PID integrator, which stores volts). The observer is fed the saturated voltage, the one the motor really receives.
+\begin{figure}[H]\centering\includegraphics[width=0.95\textwidth]{windup.pdf}\caption{Step response with saturation and Coulomb friction, without (dashed) and with (solid) anti-windup.}\end{figure}
+\begin{table}[H]\centering\small\caption{Comparison of the two controllers (1\,rad step, 2\% settling).}\label{tab:cmp}
+\begin{tabular}{lcccc}\toprule
+ & \multicolumn{2}{c}{PID} & \multicolumn{2}{c}{State feedback + observer}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Plant & $M_p$ [\%] & $t_s$ [s] & $M_p$ [\%] & $t_s$ [s]\\\midrule
+Linear & 7.2 & 0.36 & 1.5 & 0.32\\
+Nonlinear, no anti-windup & 55.8 & 1.18 & 23.0 & 0.70\\
+Nonlinear + anti-windup & 2.7 & 0.59 & \textbf{1.0} & \textbf{0.42}\\\bottomrule
+\end{tabular}\end{table}
+Under realistic conditions only the state-feedback controller still meets $t_s\le0.5$\,s, and both reach the set-point exactly despite friction thanks to the integral action.
+
+\paragraph{Trajectory tracking.}\label{sec:tracking} The circle reference $\theta_1(t)-\theta_1(0)$ is read from the MATLAB CSV and interpolated in the loop. In the servo form above, $r$ enters only through the integral, while $k_\theta$ and $k_\omega$ pull $\hat\theta,\hat\omega$ towards zero; the arm therefore lags in proportion to the reference speed (0.055\,rad). Feeding the reference \emph{state} and a feedforward voltage,
+\begin{equation}
+u=-K(\hat{\mathbf x}-\mathbf x_{\text{ref}})+k_I\xi+u_{ff},\qquad \mathbf x_{\text{ref}}=[r\;\;\dot\theta_{\text{ref}}\;\;0]^T,\qquad u_{ff}=\left(\tfrac{Rb}{K_t}+K_b\right)\dot\theta_{\text{ref}}=3.42\,\dot\theta_{\text{ref}},
+\end{equation}
+uses the IKVM speeds of Part~I directly. $u_{ff}$ is the steady-state voltage for the reference speed, 95\% of it to overcome the back-emf.
+\begin{figure}[H]\centering\includegraphics[width=0.95\textwidth]{tracking.pdf}\caption{Shoulder tracking error on the circle (nonlinear plant).}\end{figure}
+\begin{table}[H]\centering\small\caption{Shoulder tracking error on the circle.}
+\begin{tabular}{lcc}\toprule
+Controller & Max [rad] & RMS [rad]\\\midrule
+State feedback, reference through the integral only & 0.0548 & 0.0261\\
++ reference state $[r,\dot\theta_{\text{ref}}]$ & 0.0050 & --\\
+\textbf{+ feedforward} & \textbf{0.0043} & \textbf{0.00086}\\
+PID & 0.0034 & 0.00113\\\bottomrule
+\end{tabular}\end{table}
+The remaining error is almost entirely Coulomb friction at the direction reversals ($t\approx3.6$ and 6.5\,s), where the friction torque changes sign. A friction feedforward $0.31\operatorname{sign}(\dot\theta_{\text{ref}})$ halves it in simulation and is kept in reserve for the hardware.
+
+\paragraph{Animation.} \placeholder{labview_animation.png}{0.5\textwidth}{LabVIEW animation of the link (XY graph of the link at angle $\theta$)}
+
+\section{Mechanical and electrical build (B1)}
+The prototype is the arm of Part~I. A 12\,V, 5000\,mAh battery (3S, 9.9--12.6\,V) feeds the L298N motor supply through an ON/OFF switch and a 3\,A fuse. The L298N's on-board regulator (5V-EN jumper fitted, allowed up to 12\,V input) supplies 5\,V to the ESP32 VIN pin, and the ESP32's 3.3\,V regulator supplies the Hall encoders, so their outputs are at 3.3\,V logic and safe for the ESP32 inputs. All grounds are common. The control pins avoid the ESP32 strapping pins (0, 2, 5, 12, 15) and the input-only pins (34--39); the encoder pins are read by the PCNT units. The driver pins were chosen so that their order on the right header of the board (D13, D27, D26, D25, D33, D32) matches the order of the L298N header (ENA, IN1, IN2, IN3, IN4, ENB), so the six wires run side by side without crossing.
+\begin{table}[H]\centering\small\caption{Wiring.}
+\begin{tabular}{lll}\toprule
+Signal & ESP32 pin & Connected to\\\midrule
+Enable joint 1 / 2 & GPIO13 / GPIO32 & L298N ENA / ENB (jumpers removed), held high\\
+PWM + direction joint 1 & GPIO27, GPIO26 & IN1, IN2\\
+PWM + direction joint 2 & GPIO25, GPIO33 & IN3, IN4\\
+Encoder 1 A/B & GPIO18, GPIO19 & motor 1 encoder (yellow, green)\\
+Encoder 2 A/B & GPIO22, GPIO23 & motor 2 encoder (yellow, green)\\
+Encoder supply & 3V3, GND & encoder VCC (blue), GND (black)\\
+Logic supply & VIN (5\,V), GND & L298N +5\,V output, GND\\\bottomrule
+\end{tabular}\end{table}
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{wiring.pdf}\caption{Wiring diagram (drawn with schemdraw). Tags with the same name are connected.}\end{figure}
+\paragraph{Wiring notes.}
+\begin{itemize}
+\item Tags with the same name are connected; all grounds are common.
+\item The encoder cable colours are the usual GA25-370 ones; they are checked against the label of each motor before wiring.
+\item The ENA/ENB jumpers of the L298N are removed and ENA/ENB are driven high by the ESP32 (so the motors can be disabled in software); the 20\,kHz PWM goes to one IN pin while the other is low. The 5V-EN jumper is kept (battery $\le12.6$\,V).
+\item The 5\,V wire to VIN is unplugged while the ESP32 is connected to USB, so the battery cannot feed the computer's USB port.
+\end{itemize}
+
+\section{Sensing, calibration and identification (B2)}\label{sec:b2}
+\begin{itemize}
+\item \textbf{Static calibration:} counts per joint revolution and $K_s$ (Part~I, B2); noise level: the angle is quantised to one count, $\pm K_s/2$.
+\item \textbf{PWM mode.} With the PWM on ENA/ENB (1\,kHz) the bridge lets the motor \emph{coast} during the off-time: the motor buzzed without moving below 33--38\,\% duty and the speed was strongly nonlinear in the duty. Moving the PWM to the IN pins at 20\,kHz with EN high makes the bridge \emph{brake} (short the motor) during the off-time; the average voltage is then proportional to the duty, the speed became linear in the duty and the dead zone dropped to 15--18\,\%. All results below use this mode.
+\item \textbf{Identification.} Since the input on the ESP32 is the duty $u\in[-1,1]$, each joint was identified directly as
+\begin{equation}\dot\theta=\omega,\qquad \dot\omega=-\frac{1}{\tau}\,\omega+\frac{K}{\tau}\big(u-d_0\,\mathrm{sign}\,\omega\big),\label{eq:ident}\end{equation}
+the first-order speed model of Part~II, A2 ($L\to0$) with the voltage scaled to duty and the Coulomb friction written as an equivalent duty $d_0$. A program (\texttt{firmware/motor\_ident}) measured (i)~the static start duty, ramping the duty until the joint moved, three times in each direction, and (ii)~steps at three duties, logging $\theta$ every 2\,ms. The steady speeds give $K$ and $d_0$ from a straight-line fit $\omega_{ss}=K(u-d_0)$, and the rise of the speed gives $\tau$ (Figure~\ref{fig:ident}).
+\end{itemize}
+\begin{table}[H]\centering\small\caption{Identified joint models (duty input).}\label{tab:ident}
+\begin{tabular}{lcccc}\toprule
+Joint & $K$ [rad/s per unit duty] & $\tau$ [ms] & $d_0$ (moving) & start duty (static)\\\midrule
+Shoulder & 15.3 & 31 & 0.18 & 0.165--0.245\\
+Elbow & 24.9 & 32 & 0.15 & 0.16--0.18\\\bottomrule
+\end{tabular}\end{table}
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{ident.pdf}\caption{Identification: measured step responses with the fitted model, and steady speed against duty.}\label{fig:ident}\end{figure}
+\noindent The two joints differ mainly through the gearbox (1:45 and 1:35). $\tau\approx30$\,ms is much larger than the design value of Part~II because the rotor and gearbox inertia dominate; it is still about three times the sampling period. The static friction is higher than the moving friction and varies with the angle (start duty 0.165--0.245 on the shoulder): this is what causes stick-slip in Section~B4.
+
+\section{Digital implementation (B3)}
+\begin{itemize}
+\item \textbf{Sampling time} $T_s=10$\,ms, timed with \texttt{micros()}; if the loop is ever delayed (homing, printing) the timer is restarted instead of running the missed steps back to back.
+\item \textbf{Discrete model.} Equation~\eqref{eq:ident} without friction, discretised exactly by zero-order hold:
+$\mathbf x_{k+1}=A_d\mathbf x_k+B_du_k$, $\mathbf x=[\theta,\omega]^T$,
+\[A_{d,1}=\begin{bmatrix}1&0.008547\\0&0.7243\end{bmatrix},\;B_{d,1}=\begin{bmatrix}0.02223\\4.2186\end{bmatrix},\qquad
+A_{d,2}=\begin{bmatrix}1&0.008588\\0&0.7316\end{bmatrix},\;B_{d,2}=\begin{bmatrix}0.03515\\6.6828\end{bmatrix}.\]
+\item \textbf{Integral servo and observer.} The integrator $\xi_{k+1}=\xi_k+T_s(r_k-\theta_k)$ is added to the model and the gains are placed by \texttt{place} at $z=e^{sT_s}$ for $s=-24\pm18j$ ($\zeta=0.8$, $\omega_n=30$\,rad/s) and $s=-32$. The observer (predictor form, poles $s=-80,-100$) estimates $\omega$. Faster poles than in Part~II were needed: in simulation with the identified friction, $\omega_n=10$\,rad/s gave 7--15\,mm pen errors when the friction differed by 30\,\% from its identified value, $\omega_n=30$\,rad/s gave 3--6\,mm.
+\begin{center}\small\begin{tabular}{lccc}\toprule
+Joint & $K=[k_\theta,\;k_\omega]$ & $k_I$ & $L_{obs}$\\\midrule
+Shoulder & $[4.374,\;0.0837]$ & 46.06 & $[0.907,\;11.46]^T$\\
+Elbow & $[2.762,\;0.0540]$ & 29.07 & $[0.914,\;11.96]^T$\\\bottomrule
+\end{tabular}\end{center}
+\item \textbf{Control law} (duty, limited to $\pm0.95$):
+\[u_k=-k_\theta(\theta_k-r_k)-k_\omega(\hat\omega_k-\dot r_k)+k_I\xi_k+\frac{\dot r_k}{K}+d_0\tanh\!\Big(\frac{\dot r_k}{0.01}+\frac{r_k-\theta_k}{0.004}\Big),\]
+i.e.\ the reference-state servo of Part~II, A6 with the speed feedforward $\dot r/K$ and a friction feedforward. The angle term uses the encoder angle directly (it is measured exactly to one count); the observer supplies $\hat\omega$. The integrator uses back-calculation anti-windup, $\xi\mathrel{+}=\frac{T_s}{0.05\,k_I}(u_{\text{sat}}-u_{\text{cmd}})$.
+\item \textbf{Observer with friction.} The observer model includes Coulomb friction as a stick-slip (Karnopp) model: if $|\hat\omega|<0.05$\,rad/s the friction cancels the input up to $\pm d_0$, otherwise it is $d_0\,\mathrm{sign}\,\hat\omega$. Without it the observer ``believes'' that a stuck joint is moving (see B4).
+\item \textbf{PID} (selected with the \texttt{m} command, same structure for the comparison): $u_k=k_\theta e_k+k_\omega(\dot r_k-\omega_{f,k})+k_I\xi_k+u_{ff,k}$ with $\omega_f$ the low-pass filtered encoder difference (D on measurement), same anti-windup.
+\item \textbf{Actuation and safety.} $u\rightarrow$ 10-bit, 20\,kHz PWM on IN1 or IN2 (sign). Homing on the mechanical stops at start-up; software angle limits; an encoder watchdog stops the motors if the duty stays above 0.7 for 0.4\,s with less than $0.5^\circ$ of motion (this caught a loose encoder wire during the tests).
+\item \textbf{Code:} \texttt{firmware/arm\_control/} (\texttt{arm\_control.ino}, \texttt{trajectories.h}); serial commands \texttt{h} (home), \texttt{l/c/i} (draw), \texttt{p J deg} (set-point), \texttt{s J} (step), \texttt{d J} (disturbance), \texttt{m} (PID/state feedback), \texttt{f} (feedforward on/off). After each run the ESP32 prints the errors and the logged data.
+\end{itemize}
+
+\section{Experimental results and comparison (B4)}
+\begin{table}[H]\centering\small\caption{$30^\circ$ step response on the hardware controllers: simulation (identified model with static and Coulomb friction, saturation, quantisation) vs experiment. $t_s$: 2\,\% settling time.}
+\begin{tabular}{llcccccc}\toprule
+ & & \multicolumn{3}{c}{Simulation} & \multicolumn{3}{c}{Experiment}\\\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Joint & Controller & $M_p$ & $t_s$ [s] & $e_{ss}$ & $M_p$ & $t_s$ [s] & $e_{ss}$\\\midrule
+Shoulder & State feedback & 11.5\,\% & 0.28 & $0.05^\circ$ & \tbd{} & \tbd{} & \tbd{}\\
+Shoulder & PID & 5.3\,\% & 0.11 & $0.01^\circ$ & \tbd{} & \tbd{} & \tbd{}\\
+Elbow & State feedback & 16.5\,\% & 0.27 & $0.12^\circ$ & \tbd{} & \tbd{} & \tbd{}\\
+Elbow & PID & 14.2\,\% & 0.52 & $0.02^\circ$ & \tbd{} & \tbd{} & \tbd{}\\\bottomrule
+\end{tabular}\\[2pt]{\footnotesize A $30^\circ$ step saturates the duty for the first 40--70\,ms; the overshoot comes from the friction feedforward and the integral built up during saturation.}\end{table}
+\begin{figure}[H]\centering\placeholder{exp_step.pdf}{0.8\textwidth}{measured step responses (s 1, s 2), disturbance (d 1) and control signal}\caption{Experimental step responses.}\end{figure}
+
+\paragraph{Trajectory tracking.} With state feedback and feedforward the pen error is 1.0--1.2\,mm RMS and 2.7--3.9\,mm maximum over 8 runs (Part~I, B4, Figure~\ref{fig:paths}); the runs repeat within 0.5\,mm. Comparison with the PID and without feedforward on the circle: \tbd{runs \texttt{m}+\texttt{c} and \texttt{f}+\texttt{c}}.
+
+\paragraph{Stick-slip and the observer.} The first hardware version used the full observer estimate $\hat{\mathbf x}=[\hat\theta,\hat\omega]$ in the feedback and a frictionless observer model, with the friction feedforward only from $\mathrm{sign}\,\dot r$. The line was drawn as a zig-zag (6.75\,mm maximum error): each joint froze for 0.2--0.6\,s and then jumped (Figure~\ref{fig:stickslip}, left). The reason is the observer: when the joint sticks, the frictionless model still predicts motion. In steady state the estimation error is $(I-A_d+L C)^{-1}B_d\,u$, which for 0.1 duty is $\hat\theta-\theta\approx0.12$--$0.19$\,rad and $\hat\omega\approx10$--$16$\,rad/s; the feedback on these false values cancels about 0.14 duty, so the controller stops pushing exactly when the joint is stuck, and only the slowly growing integral frees it. The three changes of Section~B3 (encoder angle in the feedback, friction in the observer model, friction feedforward driven also by the position error) halved the error (Figure~\ref{fig:stickslip}, right). The remaining ripples come from the difference between static and moving friction, which no linear controller removes completely at these low speeds.
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{exp_stickslip.pdf}\caption{Elbow angle while drawing the line, before and after the stick-slip fix.}\label{fig:stickslip}\end{figure}
+
+\paragraph{Discussion of the differences from the simulation.} \tbd{after the step and PID runs}. Main points: (i)~the real joint is a duty-driven first-order speed model with $\tau\approx30$\,ms, not the design motor of A1, so the gains were redesigned on the identified model; (ii)~static friction larger than moving friction (stick-slip) is the dominant error source and is not in the linear design; (iii)~gear backlash ($\approx1^\circ$) and the motor-side encoders mean that the pen error on paper is larger than the encoder-based error; (iv)~encoder quantisation ($0.18^\circ$, $0.23^\circ$) limits the speed estimate, which is why the observer is used instead of a difference.
+
+\section{Demonstration (B5)}
+The arm follows a set-point chosen by the instructor on one joint and draws the line, circle and infinity shapes on paper.
+
+% ============================================================
+\section*{Conclusions}
+\addcontentsline{toc}{section}{Conclusions}
+\begin{itemize}
+\item The kinematic models (DKPM, IKPM with solution selection, Jacobian, IKVM) and the working area (\SI{431.6}{cm^2}, two methods) were verified against each other; all three paths stay inside the working area and far from singularities, with drift below 0.35\,mm at $\Delta t=10$\,ms.
+\item Ziegler--Nichols was not usable for this motor; a root-locus PID meets the specifications ($M_p=7.2\%$, $t_s=0.36$\,s).
+\item The observer-based state-feedback servo meets them with $M_p=1.5\%$, $t_s=0.32$\,s, and remains the only controller within $t_s\le0.5$\,s once saturation and friction are included.
+\item Integrator windup (23--56\% overshoot) must be handled on hardware; back-calculation removes it.
+\item For trajectory tracking, the reference must enter as a full reference state with feedforward; the velocity-level output of Part~I provides exactly that, reducing the tracking error 13 times.
+\item On the hardware, the joints were calibrated with the mechanical stops and identified as duty-driven first-order models ($K=15.3$ and 24.9\,rad/s, $\tau\approx31$\,ms, friction 15--18\,\% duty). Drive/brake PWM at 20\,kHz was essential for a linear actuator.
+\item The discrete state-feedback servo with a friction-aware observer and friction feedforward draws the line, circle and infinity with 1.0--1.2\,mm RMS and about 3\,mm maximum pen error, repeatable within 0.5\,mm. A frictionless observer caused stick-slip (6.75\,mm); including friction in the observer and using the measured angle halved the error.
+\item The remaining errors are due to static friction, gear backlash and the flexibility of the printed parts; a link-side encoder or anti-backlash gears would be the next improvement.
+\end{itemize}
+
+\section*{References}
+\addcontentsline{toc}{section}{References}
+\begin{enumerate}[label={[\arabic*]}]
+\item K.\ Ogata, \emph{Modern Control Engineering}, 5th ed., Prentice Hall, 2010 (Ch.\ 6, 8, 10).
+\item P.\ Corke, \emph{Robotics, Vision and Control}, 2nd ed., Springer, 2017; Robotics Toolbox for MATLAB.
+\item J.\ J.\ Craig, \emph{Introduction to Robotics: Mechanics and Control}, 4th ed., Pearson, 2018.
+\item National Instruments, \emph{LabVIEW Control Design and Simulation Module} help.
+\item A.\ Nada, MTE415 and MTE423 lecture notes and project statements, E-JUST, Fall 2026--2027.
+\end{enumerate}
+\end{document}

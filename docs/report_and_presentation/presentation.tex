@@ -1,0 +1,277 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{metropolis}
+\usepackage{amsmath,booktabs,siunitx,xcolor,qrcode}
+\graphicspath{{figs/}}
+\setbeamertemplate{frame footer}{Omar Desoky -- MTE415 \& MTE423}
+\setbeamerfont{page number in head/foot}{size=\tiny}
+\newcommand{\tbd}[1]{\textcolor{red}{[#1]}}
+\newcommand{\placeholder}[3]{%
+  \IfFileExists{figs/#1}{\includegraphics[width=#2]{#1}}%
+  {\fbox{\parbox[c][2.6cm][c]{\dimexpr#2-2\fboxsep-0.8pt\relax}{\centering\small\textcolor{red}{TO ADD: #3}}}}}
+
+\title{Two-Link Planar Drawing Arm}
+\subtitle{Kinematics, modelling and state-feedback control}
+\author{Omar Desoky \quad (120230086)}
+\institute{E-JUST -- Dept.\ of Mechatronics and Robotics Engineering\\Instructor: Prof.\ Ayman Nada \quad TAs: Eng.\ Hamza Saleh, Eng.\ Panceh Yehia}
+\titlegraphic{\hfill\includegraphics[height=1.5cm]{ejust_logo.jpg}}
+\date{MTE415 Robotics Lab \textbullet\ MTE423 Automatic Control II \textbullet\ 28 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{frame}{One prototype, two courses}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\begin{itemize}
+\item Horizontal RR arm, $\ell_1=10$\,cm, $\ell_2=7.5$\,cm, carrying a pen
+\item Draws a line, a circle and an infinity shape
+\item GA25-370 gear motors + Hall encoders, L298N, ESP32
+\end{itemize}
+\vspace{4pt}
+\textbf{MTE415:} kinematics, working area, trajectories, GUI\\
+\textbf{MTE423:} motor model, PID and observer-based state feedback
+\vspace{4pt}
+
+\small PI velocity loop $\rightarrow$ state-feedback servo (instructor's guidance for merged projects); the IKVM velocities enter as feedforward.
+\column{0.5\textwidth}
+\centering\includegraphics[width=\textwidth]{workspace.pdf}
+\end{columns}
+\end{frame}
+
+% ======================= MTE415 =======================
+\section{MTE415 -- Robotics Lab}
+
+\begin{frame}{Program structure (A1)}
+\begin{columns}[T]
+\column{0.6\textwidth}\small
+\begin{tabular}{@{}ll@{}}\toprule
+\texttt{two\_link\_manipulator.m} & main script\\
+\texttt{make\_path.m} & path + time scaling\\
+\texttt{ikpm.m} & inverse position, both elbows\\
+\texttt{dkpm.m} & direct position\\
+\texttt{jacobian\_rr.m} & Jacobian\\
+\texttt{working\_area.m} & boundary and area\\
+\texttt{drawing\_arm\_gui.m} & interface + animation\\
+\texttt{data/trajectory\_*.csv} & export to LabVIEW / ESP32\\\bottomrule
+\end{tabular}
+\column{0.35\textwidth}\centering
+\includegraphics[height=0.75\textheight]{flowchart.png}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Position kinematics (A2, A3)}
+\textbf{DKPM}\quad $x=\ell_1c_1+\ell_2c_{12},\qquad y=\ell_1s_1+\ell_2s_{12}$
+\vspace{6pt}
+
+\textbf{IKPM}
+\[c_2=\frac{x^2+y^2-\ell_1^2-\ell_2^2}{2\ell_1\ell_2},\qquad
+\theta_2=\operatorname{atan2}(\pm\sqrt{1-c_2^2},\,c_2)\]
+\[\theta_1=\operatorname{atan2}(y,x)-\operatorname{atan2}(\ell_2s_2,\;\ell_1+\ell_2c_2)\]
+\begin{itemize}
+\item $|c_2|>1$ $\rightarrow$ unreachable
+\item each elbow tested against $0^\circ\le\theta_1\le180^\circ$, $15^\circ\le\theta_2\le150^\circ$
+\item only the $\theta_2>0$ elbow is valid $\rightarrow$ no configuration switch while drawing
+\end{itemize}
+Check: circle start $(3,12)\rightarrow(38.6^\circ,91.2^\circ)\rightarrow$ DKPM $\rightarrow(3.000,12.000)$
+\end{frame}
+
+\begin{frame}{Velocity kinematics and singularities (A4)}
+\[J=\begin{bmatrix}-y & -(y-y_e)\\ x & x-x_e\end{bmatrix},\qquad \dot{\mathbf p}=J\dot\theta,\qquad \dot\theta=J^{-1}\dot{\mathbf p}\]
+\begin{itemize}
+\item Column $k$ = (pen $-$ joint $k$) turned by $90^\circ$
+\item $\det J=\ell_1\ell_2\sin\theta_2=0$ at $\theta_2=0$ or $180^\circ$: the pen loses a direction, joint speeds blow up
+\item Range $15^\circ$--$150^\circ$ $\Rightarrow|\det J|\ge\SI{19.4}{cm^2}$; on our paths $\ge\SI{64.9}{cm^2}$
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Working area (A5)}
+\begin{columns}[c]
+\column{0.5\textwidth}
+\begin{itemize}
+\item Boundary: walk the 4 edges of the joint-range rectangle through the DKPM
+\item Green's theorem: $A=\tfrac12\oint(x\,dy-y\,dx)=\SI{431.6}{cm^2}$
+\item Closed form: $A=\Delta\theta_1\ell_1\ell_2(\cos\theta_{2\min}-\cos\theta_{2\max})=\SI{431.6}{cm^2}$
+\end{itemize}
+\column{0.5\textwidth}\centering\includegraphics[width=\textwidth]{workspace.pdf}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Trajectories at the velocity level (A6)}
+\begin{columns}[c]
+\column{0.42\textwidth}\small
+$s=3u^2-2u^3$: starts and ends at rest\\[4pt]
+\begin{tabular}{@{}lccc@{}}\toprule
+Path & $\max|\dot\theta|$ & Drift\\\midrule
+Line & 0.23, 0.20 & 0.13\,mm\\
+Circle & 0.37, 0.57 & 0.18\,mm\\
+Infinity & 0.64, 1.19 & 0.35\,mm\\\bottomrule
+\end{tabular}\\[4pt]
+$T=8$\,s, $\Delta t=10$\,ms\\
+Euler drift halves when $\Delta t$ halves (5.86\,mm at 163\,ms)
+\column{0.58\textwidth}\centering\includegraphics[width=\textwidth]{traj_infinity.pdf}
+\end{columns}
+\end{frame}
+
+\begin{frame}{User interface and animation (A7)}
+\begin{columns}[c]
+\column{0.4\textwidth}
+\begin{itemize}
+\item Link lengths, ranges and area shown
+\item Choose line / circle / infinity
+\item Click two points inside the area
+\item Unreachable $\rightarrow$ red dashed path + reason
+\item Real-time animation with pen trail
+\end{itemize}
+\column{0.6\textwidth}\centering\placeholder{gui.png}{\textwidth}{GUI screenshot}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Prototype (B1, B2)}
+\begin{columns}[c]
+\column{0.55\textwidth}\centering\includegraphics[width=\textwidth]{arm_cad.png}
+\column{0.45\textwidth}\small
+\begin{itemize}
+\item 3D-printed links, 608ZZ bearing, M5 fasteners
+\item Plywood board $500\times400\times12$\,mm
+\item GA25-370 (130\,rpm) + quadrature encoder
+\item L298N (about 2\,V drop), ESP32 PCNT counters
+\item Counts/rev: \tbd{} \quad $K_s$: \tbd{} rad/count
+\end{itemize}
+\placeholder{photo_arm.jpg}{0.6\textwidth}{photo of the arm}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Trajectory tracking: experiment (B3, B4)}
+\begin{columns}[c]
+\column{0.5\textwidth}\centering\placeholder{exp_paths.pdf}{\textwidth}{desired vs measured pen paths}
+\column{0.5\textwidth}\small
+\begin{tabular}{@{}lcc@{}}\toprule
+Pen error [mm] & max & RMS\\\midrule
+Line & \tbd{} & \tbd{}\\ Circle & \tbd{} & \tbd{}\\ Infinity & \tbd{} & \tbd{}\\\bottomrule
+\end{tabular}
+\end{columns}
+\end{frame}
+
+% ======================= MTE423 =======================
+\section{MTE423 -- Automatic Control II}
+
+\begin{frame}{Joint model (A1, A2)}
+\[u=Ri+L\dot i+K_b\omega,\qquad J\dot\omega=K_ti-b\omega-T_c\operatorname{sign}\omega\quad\text{(d'Alembert)}\]
+\[\dot{\mathbf x}=\begin{bmatrix}0&1&0\\0&-1&65.4\\0&-3270&-10000\end{bmatrix}\mathbf x+\begin{bmatrix}0\\0\\1000\end{bmatrix}u,\qquad
+G(s)=\frac{65400}{s^3+10001s^2+223858s}\]
+\begin{itemize}
+\item Poles $0$, $-22.4$ (mechanics), $-9979$ (coil): marginally stable
+\item Nonlinearities: saturation $\pm12$\,V, Coulomb friction $T_c$
+\item Estimated parameters; identified values: \tbd{}
+\end{itemize}
+\end{frame}
+
+\begin{frame}{LabVIEW open-loop model (A3)}
+\centering\includegraphics[width=0.95\textwidth]{openloop.pdf}\\
+\small 0.3\,V: dead zone (friction) \quad 1\,V: slower \quad 20\,V: saturation (5.6 $\rightarrow$ 3.27\,rad)\\
+RK4, fixed step \SI{10}{\micro s} (stiff: coil pole)
+\end{frame}
+
+\begin{frame}{Classical design (A4)}
+\begin{columns}[c]
+\column{0.5\textwidth}\small
+Specs: $M_p\le10\%$, $t_s\le0.5$\,s, $e_{ss}=0$
+\begin{itemize}
+\item P: pair stuck near $-11.2$ (sum of poles)
+\item Routh: $K_{cr}=34\,232$, $P_{cr}=13.3$\,ms
+\item Ziegler--Nichols: $M_p=69\%$, $K_p\approx20$\,kV/rad: rejected
+\item Root locus: zeros $-22.4$ (cancel), $-5$\\
+$T_d=0.0365$, $T_i=0.245$, $K_p=200$
+\item \textbf{$M_p=7.2\%$, $t_s=0.36$\,s}
+\end{itemize}
+\column{0.5\textwidth}\centering
+\includegraphics[width=\textwidth]{rootlocus.pdf}\\
+\includegraphics[width=\textwidth]{classical_steps.pdf}
+\end{columns}
+\end{frame}
+
+\begin{frame}{State feedback with integral action (A5)}
+\begin{columns}[c]
+\column{0.55\textwidth}\small
+\begin{itemize}
+\item rank$\,\mathcal C=$ rank$\,\mathcal O=3$
+\item $\xi=\int(r-\theta)dt$ removes friction error
+\item Poles $-10\pm7.5j$, $-50$, $-9979$ (coil kept)
+\item $K=[176.5\;\;7.275\;\;0.048]$, $k_I=1192$
+\item Observer by duality, poles $-100,-120,-9979$\\
+$K_e=[198\;\;3324\;\;645017]^T$
+\item \textbf{$M_p=1.5\%$, $t_s=0.32$\,s}
+\end{itemize}
+\column{0.45\textwidth}\centering\includegraphics[width=\textwidth]{ss_vs_pid.pdf}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Observer: true vs estimated states (A6)}
+\centering\includegraphics[width=0.9\textwidth]{observer.pdf}\\
+\small $\theta(0)=0.2$, $\hat\theta(0)=0$: converges in 0.054\,s; the false $\hat\omega$ drives the motor backwards.\\
+On the ESP32: $\hat\theta(0)=\theta(0)$.
+\end{frame}
+
+\begin{frame}{Saturation, friction and anti-windup (A6)}
+\begin{columns}[c]
+\column{0.58\textwidth}\centering\includegraphics[width=\textwidth]{windup.pdf}
+\column{0.42\textwidth}\small
+\begin{tabular}{@{}lcc@{}}\toprule
+ & PID & SS\\\midrule
+Linear & 7.2\%, 0.36\,s & 1.5\%, 0.32\,s\\
+NL, windup & 56\%, 1.18\,s & 23\%, 0.70\,s\\
+NL + AW & 2.7\%, 0.59\,s & \textbf{1.0\%, 0.42\,s}\\\bottomrule
+\end{tabular}\\[4pt]
+$\dot\xi=(r-\theta)+K_a(u_{sat}-u_{cmd})$
+\end{columns}
+\end{frame}
+
+\begin{frame}{Trajectory tracking (A6)}
+\centering\includegraphics[width=0.85\textwidth]{tracking.pdf}\\
+\small $u=-K(\hat{\mathbf x}-\mathbf x_{ref})+k_I\xi+3.42\,\dot\theta_{ref}$, \quad $\mathbf x_{ref}=[r,\dot\theta_{ref},0]$\\
+Max error 0.055 $\rightarrow$ \textbf{0.0043\,rad}; RMS 24\% below the PID. Remaining error: friction at reversals.
+\end{frame}
+
+\begin{frame}{Wiring (B1)}
+\centering\includegraphics[height=0.86\textheight]{wiring.pdf}
+\end{frame}
+
+\begin{frame}{Digital implementation (B2, B3)}
+\begin{itemize}
+\item $T_s=10$\,ms: 50$\times$ the closed-loop bandwidth, same step as the trajectory table
+\item Observer on $[\theta,\omega]$ (coil too fast for $T_s$), ZOH discretisation
+\item Forward-Euler integral + back-calculation anti-windup
+\item $u\rightarrow$ PWM duty $|u|/u_{\max}$ (ENA = GPIO13, ENB = GPIO32), sign $\rightarrow$ IN1--IN4 (GPIO27, 26, 25, 33)
+\item Encoders at 3.3\,V on GPIO18/19 and 22/23, counted by the ESP32 PCNT hardware
+\item Both controllers (PID and state feedback) on the ESP32
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Experimental results (B4)}
+\begin{columns}[c]
+\column{0.55\textwidth}\centering\placeholder{exp_step.pdf}{\textwidth}{measured step responses}
+\column{0.45\textwidth}\small
+\begin{tabular}{@{}lcc@{}}\toprule
+ & Sim. & Exp.\\\midrule
+PID $M_p$, $t_s$ & \tbd{} & \tbd{}\\
+SS $M_p$, $t_s$ & \tbd{} & \tbd{}\\\bottomrule
+\end{tabular}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Conclusions}
+\begin{itemize}
+\item Kinematic models cross-checked; area \SI{431.6}{cm^2} by two methods; drift $<0.35$\,mm
+\item Ziegler--Nichols unusable here; root-locus PID meets specs
+\item Observer-based state feedback: lowest overshoot, and the only controller within $t_s\le0.5$\,s with saturation and friction
+\item Anti-windup is essential on hardware
+\item Tracking needs the reference state + feedforward, which the velocity-level output of MTE415 provides
+\end{itemize}
+\end{frame}
+
+\begin{frame}[standout]
+Live demonstration\\[6pt]\normalsize Thank you\\[14pt]
+\colorbox{white}{\color{black}\qrcode[height=2.4cm]{https://github.com/desoky5/two-link-drawing-manipulator}}\\[6pt]
+\footnotesize\url{https://github.com/desoky5/two-link-drawing-manipulator}
+\end{frame}
+\end{document}
