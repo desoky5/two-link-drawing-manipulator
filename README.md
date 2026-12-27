@@ -6,7 +6,9 @@ It combines two courses at E-JUST (Department of Mechatronics and Robotics Engin
 - **MTE415 Robotics Lab**: kinematics, trajectory planning, velocity control
 - **MTE423 Automatic Control II**: state-feedback control of the joints
 
-Hardware: two GA25-370 DC gear motors with quadrature encoders, an ESP32, and 3D-printed links.
+Hardware: two GA25-370 DC gear motors with quadrature encoders, an L298N driver, an ESP32, a 12 V battery and 3D-printed links.
+
+![The arm](docs/report_and_presentation/figs/photo_arm.jpg)
 
 ## Repository structure
 
@@ -15,8 +17,8 @@ Hardware: two GA25-370 DC gear motors with quadrature encoders, an ESP32, and 3D
 | `matlab/` | trajectory generation, inverse kinematics, Jacobian, simulation |
 | `labview/` | motor model, controller design and simulation (MTE423) |
 | `CAD/` | printable parts (STL) and editable solids (STEP), see [`CAD/README.md`](CAD/README.md) |
-| `docs/` | flowchart and figures |
-| `firmware/` | ESP32 code (in progress) |
+| `docs/report_and_presentation/` | LaTeX report and presentation, figures, wiring diagram |
+| `firmware/` | ESP32 code: encoder tests, motor identification, joint control and trajectory playback, see [`firmware/README.md`](firmware/README.md) |
 
 ## How the program works
 
@@ -27,9 +29,9 @@ Hardware: two GA25-370 DC gear motors with quadrature encoders, an ESP32, and 3D
 5. **Drift check**: integrates the joint speeds and compares the result with the desired path
 6. **Animation** with Peter Corke's Robotics Toolbox
 
-The full flowchart is in [`docs/flowchart.mmd`](docs/flowchart.mmd):
+The full flowchart is in [`docs/report_and_presentation/flowchart.mmd`](docs/report_and_presentation/flowchart.mmd):
 
-![Program flowchart](docs/flowchart.png)
+![Program flowchart](docs/report_and_presentation/flowchart.png)
 
 ## Running the simulation
 
@@ -52,7 +54,7 @@ working_area                % working area and its size
 | Joint 2 range | 15° to 150° |
 | Working area | 431.6 cm² |
 
-These are design values. They will be replaced by measurements of the built arm.
+Mechanical stops on the built arm: joint 1 at -5° and 185°, joint 2 at 10° and 152.5° (used for calibration and homing).
 
 ## Simulation results (T = 8 s)
 
@@ -62,6 +64,19 @@ These are design values. They will be replaced by measurements of the built arm.
 | Circle | 0.37 rad/s | 0.56 rad/s |
 | Infinity | 0.64 rad/s | 1.19 rad/s |
 
+## Experimental results (state feedback, T = 8 s)
+
+Pen error computed from the encoder angles with the direct kinematics:
+
+| Shape | Runs | Pen error RMS | Pen error max |
+|---|---|---|---|
+| Line | 1 | 1.18 mm | 2.83 mm |
+| Circle | 3 | 1.03 mm | 2.98-3.46 mm |
+| Infinity | 4 | 1.10 mm | 2.71-3.85 mm |
+
+Identified joint models (duty input, `w' = -w/tau + K/tau (u - d0 sign w)`):
+shoulder K = 15.3 rad/s, tau = 31 ms, d0 = 0.18; elbow K = 24.9 rad/s, tau = 32 ms, d0 = 0.15.
+
 ## Progress
 
 - [x] Trajectory generation for line, circle and infinity
@@ -69,12 +84,14 @@ These are design values. They will be replaced by measurements of the built arm.
 - [x] Jacobian and joint-speed commands
 - [x] Mechanical design (CAD)
 - [x] Working area (`matlab/working_area.m`)
-- [ ] Singularity analysis
-- [ ] Drift analysis
-- [ ] ESP32 encoder reading and PI speed control
-- [ ] Motor model identification
-- [ ] State-feedback controller design in LabVIEW (MTE423)
-- [ ] Experiments on the real arm
+- [x] Singularity and drift analysis
+- [x] State-feedback controller design in LabVIEW (MTE423): model, PID, servo, observer, anti-windup, tracking
+- [x] ESP32 encoder reading and calibration on the mechanical stops
+- [x] Motor model identification
+- [x] Discrete state-feedback control with observer on the ESP32
+- [x] Drawing line, circle and infinity on the real arm
+- [ ] PID vs state feedback on the hardware, step responses
+- [ ] LabVIEW animation
 
 ## Author
 
