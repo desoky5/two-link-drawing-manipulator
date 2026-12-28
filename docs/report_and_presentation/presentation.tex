@@ -295,7 +295,7 @@ Shoulder & 4.374 & 0.0837 & 46.06\\ Elbow & 2.762 & 0.0540 & 29.07\\\bottomrule
 \column{0.5\textwidth}\footnotesize
 \begin{itemize}
 \item Observer model includes Coulomb friction
-\item Back-calculation anti-windup, $|u|\le0.95$
+\item Back-calculation anti-windup + integrator clamping ($|e|<5^\circ$), $|u|\le0.95$
 \item PID mode with the same gains (\texttt{m})
 \item Homing, angle limits, encoder watchdog
 \end{itemize}
@@ -333,6 +333,26 @@ Pen RMS & 0.68\,mm & 1.08\,mm\\ Pen max & 2.0--2.8 & 2.6--4.7\\\bottomrule
 \end{tabular}
 \end{columns}
 \small Same gains: PID damps with the measured speed (zero while stuck); the observer's $\hat\omega$ lags at stick-slip transitions.\\ Feedforward off (SS, pen up): 1.45 vs 1.15\,mm RMS, 3.8 vs 2.7\,mm max.
+\end{frame}
+
+\begin{frame}{Demonstration (B5)}
+\small Serial monitor commands:
+\begin{columns}[t]
+\column{0.5\textwidth}
+\begin{itemize}
+\item \texttt{h}: home on the stops
+\item \texttt{p J deg}: set-point on joint J; \texttt{a}: angles
+\item \texttt{s J}: $30^\circ$ step, results printed
+\end{itemize}
+\column{0.5\textwidth}
+\begin{itemize}
+\item \texttt{l} / \texttt{c} / \texttt{i}, then \texttt{g}: draw
+\item \texttt{m}: state feedback $\leftrightarrow$ PID
+\item \texttt{f}: feedforward on/off
+\end{itemize}
+\end{columns}
+\vspace{6pt}
+\centering\includegraphics[height=0.42\textheight]{drawings.jpg}
 \end{frame}
 
 \begin{frame}{Conclusions}
