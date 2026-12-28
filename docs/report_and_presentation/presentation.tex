@@ -126,30 +126,43 @@ Euler drift halves when $\Delta t$ halves (5.86\,mm at 163\,ms)
 \end{columns}
 \end{frame}
 
-\begin{frame}{Prototype (B1, B2)}
+\begin{frame}{Prototype (B1)}
 \begin{columns}[c]
 \column{0.55\textwidth}\centering\includegraphics[width=\textwidth]{arm_cad.png}
-\column{0.45\textwidth}\small
+\column{0.45\textwidth}\centering\includegraphics[height=0.66\textheight]{photo_arm.jpg}
+\end{columns}
+\small 3D-printed links, 608ZZ bearing, M5 fasteners \textbullet\ GA25-370 + Hall encoders \textbullet\ L298N \textbullet\ ESP32 \textbullet\ 12\,V battery
+\end{frame}
+
+\begin{frame}{Calibration on the mechanical stops (B2)}
+\begin{columns}[c]
+\column{0.58\textwidth}\small
 \begin{itemize}
-\item 3D-printed links, 608ZZ bearing, M5 fasteners
-\item Plywood board $500\times400\times12$\,mm
-\item GA25-370 (130\,rpm) + quadrature encoder
-\item L298N (about 2\,V drop), ESP32 PCNT counters
-\item Counts/rev: \tbd{} \quad $K_s$: \tbd{} rad/count
+\item Stop angles known from CAD: shoulder $-5^\circ$ / $185^\circ$, elbow $10^\circ$ / $152.5^\circ$
+\item Zero on one stop, move by hand to the other, read the count
+\item Encoder on the \emph{motor} shaft $\rightarrow$ backlash ($\approx1^\circ$) is invisible
+\item Start-up \textbf{homing}: drive slowly onto the clockwise stops, set $\theta_1=-5^\circ$, $\theta_2=10^\circ$
 \end{itemize}
-\placeholder{photo_arm.jpg}{0.6\textwidth}{photo of the arm}
+\column{0.42\textwidth}\small\centering
+\begin{tabular}{@{}lcc@{}}\toprule
+ & Shoulder & Elbow\\\midrule
+Counts between stops & $-1032$ & $-614$\\
+Counts/rad & $-311.1$ & $-246.9$\\
+Counts/rev & 1955 & 1551\\
+Gear ratio & $\approx$1:45 & $\approx$1:35\\
+Resolution $K_s$ & $0.18^\circ$ & $0.23^\circ$\\\bottomrule
+\end{tabular}
 \end{columns}
 \end{frame}
 
 \begin{frame}{Trajectory tracking: experiment (B3, B4)}
-\begin{columns}[c]
-\column{0.5\textwidth}\centering\placeholder{exp_paths.pdf}{\textwidth}{desired vs measured pen paths}
-\column{0.5\textwidth}\small
-\begin{tabular}{@{}lcc@{}}\toprule
-Pen error [mm] & max & RMS\\\midrule
-Line & \tbd{} & \tbd{}\\ Circle & \tbd{} & \tbd{}\\ Infinity & \tbd{} & \tbd{}\\\bottomrule
-\end{tabular}
-\end{columns}
+\centering\includegraphics[width=0.78\textwidth]{exp_paths.pdf}\\[0pt]
+\small
+\begin{tabular}{@{}lcccc@{}}\toprule
+Pen error [mm] & Sim.\ max & Sim.\ RMS & Exp.\ max & Exp.\ RMS\\\midrule
+Line (1 run) & 2.04 & 0.64 & 2.83 & 1.18\\ Circle (3 runs) & 2.04 & 0.59 & 2.98--3.46 & 1.03\\ Infinity (4 runs) & 2.35 & 0.61 & 2.71--3.85 & 1.10\\\bottomrule
+\end{tabular}\\[2pt]
+\footnotesize Paths stored on the ESP32 (801 points, 10\,ms); backlash taken up before the start; pen path from encoder angles via DKPM
 \end{frame}
 
 % ======================= MTE423 =======================
@@ -162,7 +175,7 @@ G(s)=\frac{65400}{s^3+10001s^2+223858s}\]
 \begin{itemize}
 \item Poles $0$, $-22.4$ (mechanics), $-9979$ (coil): marginally stable
 \item Nonlinearities: saturation $\pm12$\,V, Coulomb friction $T_c$
-\item Estimated parameters; identified values: \tbd{}
+\item Estimated parameters for the design; identified on the hardware (B2)
 \end{itemize}
 \end{frame}
 
@@ -232,40 +245,107 @@ $\dot\xi=(r-\theta)+K_a(u_{sat}-u_{cmd})$
 Max error 0.055 $\rightarrow$ \textbf{0.0043\,rad}; RMS 24\% below the PID. Remaining error: friction at reversals.
 \end{frame}
 
+\begin{frame}{Animation in LabVIEW (A6)}
+\begin{columns}[c]
+\column{0.45\textwidth}\centering\includegraphics[height=0.8\textheight]{labview_animation.png}
+\column{0.55\textwidth}\small
+\begin{itemize}
+\item $\theta$ from the nonlinear plant (output of the second integrator)
+\item Tip: $x=L\cos\theta$, $y=L\sin\theta$
+\item Build Array $[0,x]$, $[0,y]$ $\rightarrow$ Bundle $\rightarrow$ XY Graph, redrawn every step
+\item Loop synchronised to a 10\,ms timing source $\rightarrow$ real time
+\end{itemize}
+\end{columns}
+\end{frame}
+
 \begin{frame}{Wiring (B1)}
 \centering\includegraphics[height=0.86\textheight]{wiring.pdf}
 \end{frame}
 
-\begin{frame}{Digital implementation (B2, B3)}
-\begin{itemize}
-\item $T_s=10$\,ms: 50$\times$ the closed-loop bandwidth, same step as the trajectory table
-\item Observer on $[\theta,\omega]$ (coil too fast for $T_s$), ZOH discretisation
-\item Forward-Euler integral + back-calculation anti-windup
-\item $u\rightarrow$ PWM duty $|u|/u_{\max}$ (ENA = GPIO13, ENB = GPIO32), sign $\rightarrow$ IN1--IN4 (GPIO27, 26, 25, 33)
-\item Encoders at 3.3\,V on GPIO18/19 and 22/23, counted by the ESP32 PCNT hardware
-\item Both controllers (PID and state feedback) on the ESP32
-\end{itemize}
-\end{frame}
-
-\begin{frame}{Experimental results (B4)}
+\begin{frame}{PWM mode and identification (B2)}
 \begin{columns}[c]
-\column{0.55\textwidth}\centering\placeholder{exp_step.pdf}{\textwidth}{measured step responses}
-\column{0.45\textwidth}\small
-\begin{tabular}{@{}lcc@{}}\toprule
- & Sim. & Exp.\\\midrule
-PID $M_p$, $t_s$ & \tbd{} & \tbd{}\\
-SS $M_p$, $t_s$ & \tbd{} & \tbd{}\\\bottomrule
+\column{0.4\textwidth}\small
+\begin{itemize}
+\item PWM on EN (coast): buzzing, dead zone 33--38\,\%, nonlinear
+\item PWM on IN at 20\,kHz, EN high (\textbf{brake}): linear, dead zone 15--18\,\%
+\item Model with duty input:
+\[\dot\omega=-\tfrac{1}{\tau}\omega+\tfrac{K}{\tau}(u-d_0\,\mathrm{sign}\,\omega)\]
+\end{itemize}
+\begin{tabular}{@{}lccc@{}}\toprule
+ & $K$ [rad/s] & $\tau$ & $d_0$\\\midrule
+Shoulder & 15.3 & 31\,ms & 0.18\\ Elbow & 24.9 & 32\,ms & 0.15\\\bottomrule
 \end{tabular}
+\column{0.6\textwidth}\centering\includegraphics[width=\textwidth]{ident.pdf}
 \end{columns}
 \end{frame}
 
+\begin{frame}{Discrete controller on the ESP32 (B3)}
+\small
+\begin{itemize}
+\item $T_s=10$\,ms, ZOH model $\mathbf x_{k+1}=A_d\mathbf x_k+B_du_k$, $\mathbf x=[\theta,\omega]$, + integrator
+\item Poles $s=-24\pm18j,\,-32$ ($\zeta=0.8$, $\omega_n=30$); observer $-80,-100$
+\end{itemize}
+\[u_k=-k_\theta(\theta_k-r_k)-k_\omega(\hat\omega_k-\dot r_k)+k_I\xi_k+\frac{\dot r_k}{K}+d_0\tanh\!\Big(\frac{\dot r_k}{0.01}+\frac{r_k-\theta_k}{0.004}\Big)\]
+\begin{columns}[t]
+\column{0.5\textwidth}\centering
+\begin{tabular}{@{}lccc@{}}\toprule
+ & $k_\theta$ & $k_\omega$ & $k_I$\\\midrule
+Shoulder & 4.374 & 0.0837 & 46.06\\ Elbow & 2.762 & 0.0540 & 29.07\\\bottomrule
+\end{tabular}
+\column{0.5\textwidth}\footnotesize
+\begin{itemize}
+\item Observer model includes Coulomb friction
+\item Back-calculation anti-windup, $|u|\le0.95$
+\item PID mode with the same gains (\texttt{m})
+\item Homing, angle limits, encoder watchdog
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Stick-slip: diagnosis and fix (B4)}
+\centering\includegraphics[width=0.85\textwidth]{exp_stickslip.pdf}\\
+\small Frictionless observer: when the joint sticks, the model still predicts motion ($\hat\omega\approx10$\,rad/s per 0.1 duty) $\rightarrow$ the feedback cancels its own push.\\
+Fix: measured $\theta$ in the feedback, friction in the observer, friction feedforward on $r-\theta$ $\Rightarrow$ error halved.
+\end{frame}
+
+\begin{frame}{Step responses: simulation vs experiment (B4)}
+\begin{columns}[c]
+\column{0.56\textwidth}\centering\includegraphics[width=\textwidth]{exp_step.pdf}
+\column{0.44\textwidth}\small
+\begin{tabular}{@{}llcc@{}}\toprule
+$30^\circ$ step & & Sim. & Exp.\\\midrule
+Shoulder & SS & 1.8\,\%, 0.08\,s & 8.8\,\%, 0.42\,s\\
+ & PID & 0.5\,\%, 0.08\,s & 2.6\,\%, 0.32\,s\\
+Elbow & SS & 1.1\,\%, 0.07\,s & 14.5\,\%, 0.14\,s\\
+ & PID & 2.6\,\%, 0.12\,s & 8.3\,\%, 0.27\,s\\\bottomrule
+\end{tabular}\\[4pt]
+\footnotesize $M_p$, $t_s$ (2\,\%); $|e_{ss}|<1$ count. Integrator clamped to $|e|<5^\circ$: SS overshoot 31--35\,\% $\rightarrow$ 9--15\,\%.
+\end{columns}
+\end{frame}
+
+\begin{frame}{Circle on the hardware: PID vs state feedback (B4)}
+\begin{columns}[c]
+\column{0.62\textwidth}\centering\includegraphics[width=\textwidth]{exp_circle_pid_ss.pdf}
+\column{0.38\textwidth}\centering\includegraphics[width=0.9\textwidth]{drawings.jpg}\\[2pt]
+\small\begin{tabular}{@{}lcc@{}}\toprule
+ & PID (4) & SS (11)\\\midrule
+Pen RMS & 0.68\,mm & 1.08\,mm\\ Pen max & 2.0--2.8 & 2.6--4.7\\\bottomrule
+\end{tabular}
+\end{columns}
+\small Same gains: PID damps with the measured speed (zero while stuck); the observer's $\hat\omega$ lags at stick-slip transitions.\\ Feedforward off (SS, pen up): 1.45 vs 1.15\,mm RMS, 3.8 vs 2.7\,mm max.
+\end{frame}
+
 \begin{frame}{Conclusions}
+\small
 \begin{itemize}
 \item Kinematic models cross-checked; area \SI{431.6}{cm^2} by two methods; drift $<0.35$\,mm
 \item Ziegler--Nichols unusable here; root-locus PID meets specs
 \item Observer-based state feedback: lowest overshoot, and the only controller within $t_s\le0.5$\,s with saturation and friction
 \item Anti-windup is essential on hardware
 \item Tracking needs the reference state + feedforward, which the velocity-level output of MTE415 provides
+\item Hardware: drive/brake PWM, identified duty models, friction-aware observer $\rightarrow$ pen error 1.0--1.2\,mm RMS, $\approx3$\,mm max, repeatable within 0.5\,mm
+\item Steps settle in 0.14--0.42\,s, $e_{ss}<1$ count; on the hardware the PID (same gains) beats SS: it damps with the measured speed
+\item Limits: static friction, backlash, flexible printed parts
 \end{itemize}
 \end{frame}
 
