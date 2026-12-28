@@ -12,7 +12,7 @@
 //   h          home both joints on their clockwise stops, then go to (90, 90) deg
 //   c / l / i  draw circle / line / infinity: moves to the start pose (pen up), waits for g (pen down), draws
 //   p J DEG    move joint J (1 or 2) to DEG degrees (set-point demo)
-//   s J        step test: joint J +30 deg, prints the response
+//   s J [DEG]  step test on joint J (default +30 deg), prints the response
 //   d J        disturbance test: holds joint J for 4 s while you push the link
 //   m          toggle controller: state feedback <-> PID
 //   f          toggle feedforward on/off
@@ -31,6 +31,7 @@ const int PWM_FREQ = 20000, PWM_BITS = 10, PWM_MAX = 1023;
 const float UMAX = 0.95f;                  // duty limit
 const float LINK1 = 10.0f, LINK2 = 7.5f;   // link lengths [cm]
 const float WSIGN = 0.01f;                 // speed below which the friction feedforward fades [rad/s]
+const float EBAND = 5.0f * PI / 180.0f;     // integrator active only for |error| < 5 deg (large steps do not wind it up)
 
 struct Joint {
   const char* name;
@@ -106,7 +107,8 @@ void control(int i) {
     uc = j.kth * e + j.kw * (wr[i] - j.wf) + j.kI * j.xi + uff;
   }
   float u = constrain(uc, -UMAX, UMAX);
-  j.xi += TS * e + (TS / (j.kI * 0.05f)) * (u - uc);         // integral + back-calculation anti-windup
+  if (fabsf(e) < EBAND)                                      // integrate only near the reference (clamping):
+    j.xi += TS * e + (TS / (j.kI * 0.05f)) * (u - uc);       // integral + back-calculation anti-windup
   // observer model with Coulomb friction (Karnopp): a stopped joint stays stopped until u beats friction,
   // so the observer no longer "believes" a stuck joint is moving
   float fr = (fabsf(j.xh1) < 0.05f) ? constrain(u, -j.d0, j.d0) : j.d0 * (j.xh1 > 0 ? 1.0f : -1.0f);
@@ -287,11 +289,15 @@ void handleSerial() {
     return;
   }
   if (c == 's' || c == 'd') {
-    int jn; if (sscanf(s.c_str() + 1, "%d", &jn) != 1 || (jn != 1 && jn != 2)) return;
+    int jn; float amp = 30;                                    // optional step size: "s 1 10" = 10 deg step
+    int nr = sscanf(s.c_str() + 1, "%d %f", &jn, &amp);
+    if (nr < 1 || (jn != 1 && jn != 2)) return;
+    amp = constrain(amp, 2.0f, 60.0f);
     testJ = jn - 1; testK = 0; nLog = 0;
     if (c == 's') {
-      float tgt = r[testJ] + 30 * DEG;
-      if (tgt > J[testJ].thMax) tgt = r[testJ] - 30 * DEG;     // step down if there is no room above
+      float tgt = r[testJ] + amp * DEG;
+      if (tgt > J[testJ].thMax) tgt = r[testJ] - amp * DEG;    // step down if there is no room above
+      Serial.printf("# step %s by %.0f deg\n", J[testJ].name, amp);
       r[testJ] = tgt; testN = 200; mode = STEP;
     } else { testN = 400; mode = DIST; Serial.println("# push the link now (4 s)"); }
   }
