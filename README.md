@@ -74,6 +74,26 @@ Pen error computed from the encoder angles with the direct kinematics:
 | Circle | 3 | 1.03 mm | 2.98-3.46 mm |
 | Infinity | 4 | 1.10 mm | 2.71-3.85 mm |
 
+### PID vs state feedback (same gains)
+
+| Test | State feedback | PID |
+|---|---|---|
+| Circle, pen error RMS | 1.08 mm (11 runs) | 0.68 mm (4 runs) |
+| Circle, pen error max | 2.63-4.66 mm | 2.01-2.76 mm |
+| 30° step, shoulder (overshoot, 2 % settling) | 8.8 %, 0.42 s | 2.6 %, 0.32 s |
+| 30° step, elbow (overshoot, 2 % settling) | 14.5 %, 0.14 s | 8.3 %, 0.27 s |
+
+Steady-state error is below one encoder count (0.18° shoulder, 0.23° elbow) in every step.
+Clamping the integrator to |e| < 5° cut the state-feedback step overshoot from 31-35 % to 9-15 %.
+On the hardware the PID wins because it damps with the measured speed, while the observer's speed estimate lags at stick-slip transitions.
+
+### Feedforward on/off (circle, state feedback, pen up)
+
+| | Pen error RMS | Pen error max |
+|---|---|---|
+| With speed + friction feedforward | 1.15 mm | 2.72 mm |
+| Without feedforward | 1.45 mm | 3.83 mm |
+
 Identified joint models (duty input, `w' = -w/tau + K/tau (u - d0 sign w)`):
 shoulder K = 15.3 rad/s, tau = 31 ms, d0 = 0.18; elbow K = 24.9 rad/s, tau = 32 ms, d0 = 0.15.
 
@@ -90,8 +110,9 @@ shoulder K = 15.3 rad/s, tau = 31 ms, d0 = 0.18; elbow K = 24.9 rad/s, tau = 32 
 - [x] Motor model identification
 - [x] Discrete state-feedback control with observer on the ESP32
 - [x] Drawing line, circle and infinity on the real arm
-- [ ] PID vs state feedback on the hardware, step responses
-- [ ] LabVIEW animation
+- [x] PID vs state feedback on the hardware, step responses, feedforward on/off
+- [x] LabVIEW animation (`labview/joint_animation.vi`)
+- [x] Report and presentation (`docs/report_and_presentation/`)
 
 ## Author
 
